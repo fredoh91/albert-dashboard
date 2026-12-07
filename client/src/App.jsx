@@ -34,7 +34,10 @@ export default function App() {
   const [metaLoading, setMetaLoading] = useState(true);
   const [usageLoading, setUsageLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [reloadToken, setReloadToken] = useState(0);
+  // Deux jetons de rechargement distincts : rejouer l'un rejoue UNIQUEMENT son
+  // effet (les métadonnées ou la consommation), sans toucher à l'autre.
+  const [metaReloadToken, setMetaReloadToken] = useState(0);
+  const [usageReloadToken, setUsageReloadToken] = useState(0);
 
   // Identité + listes (clefs, modèles, limites/routeurs) — chargées au démarrage.
   useEffect(() => {
@@ -63,7 +66,7 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [reloadToken]);
+  }, [metaReloadToken]);
 
   // Consommation — rechargée à chaque changement de filtre.
   useEffect(() => {
@@ -87,7 +90,7 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [period, keyId, model, endpoint, reloadToken]);
+  }, [period, keyId, model, endpoint, usageReloadToken]);
 
   const totals = useMemo(() => {
     const sum = (key) => usage.reduce((acc, b) => acc + (Number(b[key]) || 0), 0);
@@ -101,7 +104,15 @@ export default function App() {
     };
   }, [usage]);
 
-  const handleRetry = () => setReloadToken((t) => t + 1);
+  // « Réessayer » (bannière d'erreur) : rejoue tout — métadonnées et consommation.
+  const handleRetry = () => {
+    setMetaReloadToken((t) => t + 1);
+    setUsageReloadToken((t) => t + 1);
+  };
+
+  // « Rafraîchir » (barre de filtres) : rejoue UNIQUEMENT la consommation,
+  // donc les graphs, les KPI et le tableau — sans recharger les métadonnées.
+  const handleRefresh = () => setUsageReloadToken((t) => t + 1);
 
   return (
     <div className="app">
@@ -141,6 +152,7 @@ export default function App() {
             endpoints={ENDPOINTS}
             endpoint={endpoint}
             onEndpointChange={setEndpoint}
+            onRefresh={handleRefresh}
             disabled={usageLoading}
           />
 

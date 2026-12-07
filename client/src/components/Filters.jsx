@@ -19,6 +19,7 @@ export default function Filters({
   endpoints,
   endpoint,
   onEndpointChange,
+  onRefresh,
   disabled,
 }) {
   const uid = useId();
@@ -90,6 +91,17 @@ export default function Filters({
           ))}
         </select>
       </div>
+
+      <button
+        type="button"
+        className="refresh-button"
+        onClick={onRefresh}
+        disabled={disabled}
+        title="Recharger la consommation depuis l'API"
+        aria-label="Rafraîchir les graphs"
+      >
+        ↻ Rafraîchir
+      </button>
     </section>
   );
 }

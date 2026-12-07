@@ -244,6 +244,31 @@ main {
   opacity: 0.55;
   cursor: not-allowed;
 }
+.refresh-button {
+  min-height: 35px;
+  margin-left: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--accent-light);
+  color: var(--accent-dark);
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.refresh-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.refresh-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.refresh-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 /* ---------- KPI ---------- */
 .kpi-grid {
@@ -333,6 +358,10 @@ main {
   .field {
     width: 100%;
     min-width: 0;
+  }
+  .refresh-button {
+    margin-left: 0;
+    width: 100%;
   }
 }
 
