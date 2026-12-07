@@ -27,7 +27,8 @@ albert-dashboard/
         ├── App.jsx
         ├── api.js        # fetchers vers /api/* (aucune clé ici)
         ├── format.js     # formatage fr-FR
-        └── components/   # Header, Tabs, Filters, KpiCards, KeysTable, LimitsTable, ModelsTable, UsageChart, UsageTable, EndpointChart, LibraryPanel, StatusPanel
+        ├── breakdown.js  # agrégations pures de l'onglet Répartition
+        └── components/   # Header, Tabs, Filters, KpiCards, KeysTable, LimitsTable, ModelsTable, UsageChart, UsageTable, EndpointChart, DistributionPanel, LibraryPanel, StatusPanel
 ```
 
 ## Prérequis
@@ -67,13 +68,22 @@ apparaître dans le bundle React : elle ne circule qu'entre le proxy et l'API.
   `organizations/me`, `collections`, `documents`, `health`, `health/models`,
   `metrics` — `/v1/limits` expose la correspondance officielle
   `router_id` (numérique) → modèle et les quotas par routeur.
-- Navigation par **onglets** : « Tokens », « Clefs API », « Limites du compte »,
-  « Modèles », « Bibliothèque », « Statut » (avec compteur sur chaque onglet).
+- Navigation par **onglets** : « Tokens », « Répartition », « Clefs API »,
+  « Limites du compte », « Modèles », « Bibliothèque », « Statut » (avec
+  compteur sur chaque onglet).
   - Onglet **Tokens** — barre de filtres intégrée (période 7 / 30 / 90 / 365 jours,
     clé `/v1/keys` paginé, modèle `/v1/models`, endpoint en bonus), puis KPIs
     (tokens consommés, requêtes, jours avec activité, coût estimé), graphique
     « tokens par jour » (barres empilées prompt + complétion, Recharts) et
     tableau détaillé par jour (tri décroissant, ligne de totaux, formatage fr-FR).
+  - Onglet **Répartition** — par période propre à l'onglet (défaut 30 j, boutons
+    7 / 30 / 90 / 365), répartition des tokens **par clé** (camembert + tableau)
+    et **par clé puis par modèle** (grille de donuts). `/v1/usage` étant agrégé
+    au niveau du compte (ni `key_id` ni `model` dans les buckets), la répartition
+    est calculée côté client par **multi-appels ciblés en lots parallèles bornés
+    (6)**, via `Promise.allSettled` et `AbortController`. Les barres quotidiennes
+    empilées sont limitées aux 8 clés les plus actives + « Autres clés » (résidu),
+    et **masquées sur 365 jours** (illisible) au profit du seul camembert.
   - Onglet **Clefs API** — liste complète (pagination), id, nom, dates de
     création et d'expiration, statut active/expirée/révoquée, sélection d'une
     clef par clic de ligne (jamais la valeur de la clef). Si `ALBERT_ALLOW_WRITE=1`

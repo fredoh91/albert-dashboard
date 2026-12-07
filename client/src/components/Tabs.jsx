@@ -1,5 +1,6 @@
 const TABS = [
   { id: "tokens", label: "Tokens" },
+  { id: "distribution", label: "Répartition" },
   { id: "keys", label: "Clefs API" },
   { id: "limits", label: "Limites du compte" },
   { id: "models", label: "Modèles" },

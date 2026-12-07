@@ -9,6 +9,7 @@ import {
   fetchUsage,
 } from "./api.js";
 import EndpointChart from "./components/EndpointChart.jsx";
+import DistributionPanel from "./components/DistributionPanel.jsx";
 import Filters from "./components/Filters.jsx";
 import Header from "./components/Header.jsx";
 import KeysTable from "./components/KeysTable.jsx";
@@ -40,6 +41,8 @@ export default function App() {
   const [usage, setUsage] = useState([]);
 
   const [period, setPeriod] = useState(30);
+  // Période propre à l'onglet « Répartition », indépendante du filtre Tokens.
+  const [distributionPeriod, setDistributionPeriod] = useState(30);
   const [keyId, setKeyId] = useState("");
   const [model, setModel] = useState("");
   const [endpoint, setEndpoint] = useState("");
@@ -178,6 +181,7 @@ export default function App() {
           onChange={setTab}
           counts={{
             tokens: usage.length,
+            distribution: keys.length,
             keys: keys.length,
             limits: limits.length,
             models: models.length,
@@ -222,6 +226,22 @@ export default function App() {
               />
               <UsageTable data={usage} totals={totals} />
             </>
+          )}
+        </section>
+
+        <section
+          className={tab === "distribution" ? "tab-panel" : "tab-panel hidden"}
+          aria-hidden={tab !== "distribution"}
+        >
+          {/* Montage conditionnel : évite les dizaines d'appels /usage tant que
+              l'onglet Répartition n'est pas affiché. */}
+          {tab === "distribution" && (
+            <DistributionPanel
+              keys={keys}
+              models={models}
+              period={distributionPeriod}
+              onPeriodChange={setDistributionPeriod}
+            />
           )}
         </section>
 
