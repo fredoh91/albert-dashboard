@@ -37,10 +37,15 @@ function extractMessage(status, data) {
   return HTTP_MESSAGES[status] ?? `Erreur HTTP ${status}.`;
 }
 
-async function request(path, signal) {
+async function request(path, { signal, method = "GET", body } = {}) {
   let res;
   try {
-    res = await fetch(path, { signal });
+    res = await fetch(path, {
+      signal,
+      method,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
   } catch (err) {
     if (err.name === "AbortError") throw err;
     throw new ApiError(
@@ -63,17 +68,18 @@ async function request(path, signal) {
   return data;
 }
 
-// Boucle de pagination offset/limit (usage et keys) tant que la page est pleine.
-async function fetchAll(makeSearchParams, signal) {
+// Boucle de pagination offset/limit (usage, clefs, documents…) tant que la page
+// est pleine. maxPages borne le nombre de pages pour les grosses collections.
+async function fetchAll(makeSearchParams, signal, { maxPages = 100 } = {}) {
   const items = [];
   const limit = 100;
   let offset = 0;
   let guard = 0;
 
   for (;;) {
-    if (++guard > 500) break; // garde-fou anti boucle infinie
+    if (++guard > maxPages) break; // garde-fou anti boucle infinie
     const search = makeSearchParams(limit, offset);
-    const data = await request(`${API_ROOT}/${search.base}?${search.query}`, signal);
+    const data = await request(`${API_ROOT}/${search.base}?${search.query}`, { signal });
     const rows = Array.isArray(data?.data) ? data.data : [];
     items.push(...rows);
     const total = typeof data?.total === "number" ? data.total : null;
@@ -107,16 +113,101 @@ export async function fetchKeys({ signal } = {}) {
 }
 
 export async function fetchModels({ signal } = {}) {
-  const data = await request(`${API_ROOT}/models`, signal);
+  const data = await request(`${API_ROOT}/models`, { signal });
   return Array.isArray(data?.data) ? data.data : [];
 }
 
 export async function fetchMe({ signal } = {}) {
-  return request(`${API_ROOT}/me`, signal);
+  return request(`${API_ROOT}/me`, { signal });
+}
+
+// Identité de l'organisation (/v1/organizations/me).
+export async function fetchOrganization({ signal } = {}) {
+  return request(`${API_ROOT}/organizations/me`, { signal });
+}
+
+// Configuration locale du proxy ({ app, writeEnabled }).
+export async function fetchConfig({ signal } = {}) {
+  return request(`${API_ROOT}/config`, { signal });
 }
 
 // Plafonds par routeur (/v1/limits) : {router_id (numérique), model, limits:[{type,value,remaining}]}.
 export async function fetchLimits({ signal } = {}) {
-  const data = await request(`${API_ROOT}/limits`, signal);
+  const data = await request(`${API_ROOT}/limits`, { signal });
   return Array.isArray(data?.data) ? data.data : [];
+}
+
+/* ---------------- Bibliothèque RAG (lecture seule) ---------------- */
+
+// Collections accessibles — page unique plafonnée à 100, triées par nom.
+export async function fetchCollections({ signal } = {}) {
+  const data = await request(`${API_ROOT}/collections?limit=100&order_by=name&offset=0`, { signal });
+  return {
+    items: Array.isArray(data?.data) ? data.data : [],
+    total: typeof data?.total === "number" ? data.total : null,
+  };
+}
+
+// Documents d'une collection — pages de 100, plafonnées (les collections géantes
+// type Légifrance font des centaines de milliers de documents).
+export async function fetchDocumentsPage(collectionId, { offset = 0, limit = 100, signal } = {}) {
+  const query = `collection_id=${encodeURIComponent(collectionId)}&limit=${limit}&offset=${offset}`;
+  const data = await request(`${API_ROOT}/documents?${query}`, { signal });
+  return {
+    items: Array.isArray(data?.data) ? data.data : [],
+    total: typeof data?.total === "number" ? data.total : null,
+  };
+}
+
+// Chunks d'un document (max 10 pages × 100 unités).
+export async function fetchDocumentChunks(documentId, { signal } = {}) {
+  return fetchAll(
+    (limit, offset) => ({
+      base: `documents/${encodeURIComponent(documentId)}/chunks`,
+      query: `limit=${limit}&offset=${offset}`,
+    }),
+    signal,
+    { maxPages: 10 }
+  );
+}
+
+/* ---------------- Statut opérationnel ---------------- */
+
+export async function fetchHealth({ signal } = {}) {
+  return request(`${API_ROOT}/health`, { signal });
+}
+
+export async function fetchHealthModels({ signal } = {}) {
+  const data = await request(`${API_ROOT}/health/models`, { signal });
+  return { items: Array.isArray(data?.data) ? data.data : [] };
+}
+
+// /metrics (texte brut Prometheus). 401/403 possibles selon le rôle de la clé :
+// l'appelant gère lui-même l'affichage, on renvoie le corps brut + le statut.
+export async function fetchMetrics({ signal } = {}) {
+  try {
+    const res = await fetch(`${API_ROOT}/metrics`, { signal });
+    return { ok: res.ok, status: res.status, content: await res.text() };
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    return { ok: false, status: 0, content: err.message };
+  }
+}
+
+/* ---------------- Écriture des clefs (le proxy tranche selon ALBERT_ALLOW_WRITE) ---------------- */
+
+export async function createKey(payload, { signal } = {}) {
+  return request(`${API_ROOT}/keys`, { method: "POST", body: payload, signal });
+}
+
+export async function updateKey(id, patch, { signal } = {}) {
+  return request(`${API_ROOT}/keys/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: patch,
+    signal,
+  });
+}
+
+export async function deleteKey(id, { signal } = {}) {
+  return request(`${API_ROOT}/keys/${encodeURIComponent(id)}`, { method: "DELETE", signal });
 }

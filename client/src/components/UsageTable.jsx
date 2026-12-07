@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { formatNumber } from "../format.js";
+import { formatCo2, formatEnergy, formatNumber } from "../format.js";
 
 export default function UsageTable({ data, totals }) {
   const rows = useMemo(
@@ -14,6 +14,8 @@ export default function UsageTable({ data, totals }) {
           completion: Number(b.completion_tokens) || 0,
           total: Number(b.total_tokens) || 0,
           requests: Number(b.requests) || 0,
+          energy: Number(b.impacts?.kWh) || 0,
+          co2: Number(b.impacts?.kgCO2eq) || 0,
         })),
     [data]
   );
@@ -30,12 +32,14 @@ export default function UsageTable({ data, totals }) {
               <th>Complétion tokens</th>
               <th>Total tokens</th>
               <th>Requêtes</th>
+              <th className="num">Énergie</th>
+              <th className="num">Émissions</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="empty-state">
+                <td colSpan={7} className="empty-state">
                   Aucune consommation sur la période sélectionnée.
                 </td>
               </tr>
@@ -47,6 +51,8 @@ export default function UsageTable({ data, totals }) {
                   <td className="num">{formatNumber(r.completion)}</td>
                   <td className="num">{formatNumber(r.total)}</td>
                   <td className="num">{formatNumber(r.requests)}</td>
+                  <td className="num">{formatEnergy(r.energy)}</td>
+                  <td className="num">{formatCo2(r.co2)}</td>
                 </tr>
               ))
             )}
@@ -59,6 +65,8 @@ export default function UsageTable({ data, totals }) {
                 <td className="num">{formatNumber(totals.totalCompletion)}</td>
                 <td className="num">{formatNumber(totals.totalTokens)}</td>
                 <td className="num">{formatNumber(totals.totalRequests)}</td>
+                <td className="num">{formatEnergy(totals.energyKwh)}</td>
+                <td className="num">{formatCo2(totals.co2)}</td>
               </tr>
             </tfoot>
           )}

@@ -2,6 +2,9 @@ const TABS = [
   { id: "tokens", label: "Tokens" },
   { id: "keys", label: "Clefs API" },
   { id: "limits", label: "Limites du compte" },
+  { id: "models", label: "Modèles" },
+  { id: "library", label: "Bibliothèque" },
+  { id: "status", label: "Statut" },
 ];
 
 export default function Tabs({ active, onChange, counts = {} }) {

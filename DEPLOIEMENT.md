@@ -40,6 +40,8 @@ npm ci           # installe les workspaces server + client
 cp server/.env.example server/.env
 chmod 600 server/.env
 # → éditer server/.env : ALBERT_API_KEY=sk-...
+# → optionnel : activer la gestion des clefs (création / renommage / révocation)
+#   dans server/.env : ALBERT_ALLOW_WRITE=1 (désactivé par défaut = lecture seule)
 ```
 
 ## 2. Compilation (build de production)
@@ -321,8 +323,15 @@ grep -r "sk-" client/dist || echo "aucune occurrence (OK)"
 - La clé `sk-…` ne vit que dans `server/.env`, hors du docroot, jamais servie.
 - Express n'écoute que sur `127.0.0.1` (HOST par défaut) : seul Apache peut lui
   parler ; le port n'est jamais exposé sur le réseau.
-- Liste blanche stricte : seuls `usage`, `me`, `keys`, `models`, `limits` ;
-  pas de POST/DELETE (405).
+- Liste blanche stricte : `usage`, `me`, `keys`, `models`, `limits`,
+  `organizations/me`, `collections`, `documents`, `health`, `health/models`,
+  `metrics` et `/api/config` (local). Toute autre route répond 404 JSON.
+- Lecture seule par défaut : sans `ALBERT_ALLOW_WRITE=1` dans `server/.env`, les
+  méthodes POST/PATCH/DELETE répondent **405** (comportement historique). Si ce
+  flag est posé (opt-in explicite), seules sont exposées
+  `POST /api/keys`, `PATCH /api/keys/:id` et `DELETE /api/keys/:id`
+  (création, renommage, révocation). L'UI masque/affiche les contrôles d'écriture
+  selon la réponse de `/api/config`.
 - Le fallback SPA ne s'applique jamais aux routes `/api/*` (404 JSON).
 - Application destinée à un usage **interne protégé** : ne pas exposer l'URL
   publique sans authentification supplémentaire.

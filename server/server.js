@@ -1,8 +1,9 @@
 /* ============================================================
  * Albert Dashboard — serveur Express « tout-en-un »
- *  - API     : relais GET /api/{usage,me,keys,models,limits} vers l'API
- *              Albert (DINUM) en ajoutant CÔTÉ SERVEUR l'en-tête
- *              Authorization. Seuls ces endpoints sont proxifiables.
+ *  - API     : relais vers l'API Albert (DINUM) en ajoutant CÔTÉ
+ *              SERVEUR l'en-tête Authorization. Tous les endpoints
+ *              sont sur liste blanche stricte ; l'écriture
+ *              (POST/PATCH/DELETE) est OPT-IN par ALBERT_ALLOW_WRITE.
  *  - Statique : sert le build client (client/dist) + fallback SPA.
  * La clé API ne quitte jamais ce processus : elle est lue dans
  * process.env.ALBERT_API_KEY (fichier server/.env via dotenv).
@@ -10,7 +11,9 @@
 
 "use strict";
 
-require("dotenv").config();
+// Charge le fichier .env situé À CÔTÉ de ce fichier (indépendant du cwd :
+// permet de lancer `node server/server.js` depuis n'importe où).
+require("dotenv").config({ path: require("path").join(__dirname, ".env") });
 
 const fs = require("fs");
 const path = require("path");
@@ -22,17 +25,39 @@ const PORT = Number(process.env.PORT) || 3001;
 const HOST = process.env.HOST || "127.0.0.1";
 const ALBERT_BASE_URL =
   process.env.ALBERT_BASE_URL || "https://albert.api.etalab.gouv.fr/v1";
+// Base « plateforme » (racine, HORS /v1) pour /health, /health/models, /metrics.
+const PLATFORM_BASE_URL =
+  process.env.ALBERT_PLATFORM_URL || "https://albert.api.etalab.gouv.fr";
 const API_KEY = process.env.ALBERT_API_KEY;
+
+// L'écriture est OPT-IN et désactivée par défaut : sans ALBERT_ALLOW_WRITE=1,
+// le serveur garde exactement son comportement actuel (lecture seule, 405).
+const ALLOW_WRITE =
+  process.env.ALBERT_ALLOW_WRITE === "1" || process.env.ALBERT_ALLOW_WRITE === "true";
 
 // Build React servi par Express (option « tout-en-un »). STATIC_DIR permet de
 // pointer vers un autre emplacement en production sans modifier le code.
 const STATIC_DIR =
   process.env.STATIC_DIR || path.resolve(__dirname, "..", "client", "dist");
 
-// Liste blanche stricte : ces endpoints sont les seuls proxifiables.
-const ENDPOINTS = ["usage", "me", "keys", "models", "limits"];
+// Liste blanche stricte (GET) des endpoints /v1 proxifiables.
+const ENDPOINTS = [
+  "usage",
+  "me",
+  "keys",
+  "models",
+  "limits",
+  "organizations/me",
+  "collections",
+  "documents",
+];
+// Endpoints « plateforme » servis à la RACINE (hors /v1), sans Authorization.
+const PLATFORM_ENDPOINTS = ["health", "health/models"];
 
 const app = express();
+
+// Parse du corps JSON pour les routes d'écriture (POST/PATCH). Limite 1 Mo.
+app.use(express.json({ limit: "1mb" }));
 
 /* --- 1. Statique : sert le build client (index.html, assets/…) ---
  * Express serveur de fichiers : ne traite que GET/HEAD et ne touche jamais
@@ -42,10 +67,16 @@ app.use(express.static(STATIC_DIR));
 /* --- 2. Garde-fous APPLIQUÉS AUX SEULES ROUTES /api/* ---
  * (le statique doit être accessible même si la clé manque) */
 app.use("/api", (req, res, next) => {
-  if (req.method !== "GET") {
+  const method = req.method;
+  const WRITE_METHODS = ["POST", "PATCH", "DELETE"];
+  if (WRITE_METHODS.includes(method) && !ALLOW_WRITE) {
     return res.status(405).json({
-      error: "Méthode non autorisée : le serveur est en lecture seule (GET uniquement).",
+      error:
+        "Méthode non autorisée : l'écriture est désactivée (variable ALBERT_ALLOW_WRITE non définie). Le serveur est en lecture seule.",
     });
+  }
+  if (!["GET", ...WRITE_METHODS].includes(method)) {
+    return res.status(405).json({ error: `Méthode ${method} non autorisée.` });
   }
   if (!API_KEY) {
     return res.status(500).json({
@@ -56,24 +87,51 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
+// Informations locales au client (aucune donnée sensible) : l'UI affiche ou
+// masque les contrôles d'écriture selon cette réponse.
+app.get("/api/config", (req, res) => {
+  res.json({ app: "albert-dashboard", writeEnabled: ALLOW_WRITE });
+});
+
 /* --- Transmet la query string brute, sans la décoder (start_time, endpoint=%2Fv1%2F...) */
 function rawQuery(req) {
   const idx = req.originalUrl.indexOf("?");
   return idx === -1 ? "" : req.originalUrl.slice(idx + 1);
 }
 
-async function proxyToAlbert(endpoint, queryString, res) {
-  const url = `${ALBERT_BASE_URL}/${endpoint}${queryString ? `?${queryString}` : ""}`;
-  console.log(`[proxy] GET ${url}`);
+/**
+ * Relaie une requête vers l'API Albert.
+ * @param {object} opts
+ * @param {string} opts.endpoint      chemin à concaténer à `base`
+ * @param {string} [opts.queryString] query string brute (« a=1&b=2 » ou "")
+ * @param {string} [opts.method]      GET (défaut) / POST / PATCH / DELETE
+ * @param {object} [opts.body]        corps JSON (routes d'écriture)
+ * @param {string} [opts.base]        ALBERT_BASE_URL (/v1) ou PLATFORM_BASE_URL (racine)
+ */
+async function proxyToAlbert(opts) {
+  const {
+    endpoint,
+    queryString = "",
+    method = "GET",
+    body,
+    base = ALBERT_BASE_URL,
+    res,
+  } = opts;
+  const url = `${base}/${endpoint}${queryString ? `?${queryString}` : ""}`;
+  console.log(`[proxy] ${method} ${url}`);
+
+  const headers = { Accept: "application/json" };
+  // Authorization envoyée dès qu'une clé est configurée (indispensable sur
+  // /v1 et aussi sur /health/models et /metrics, qui exigent l'authentification).
+  if (API_KEY) headers.Authorization = `Bearer ${API_KEY}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
 
   let upstream;
   try {
     upstream = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${API_KEY}`,
-      },
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
     console.error("[proxy] erreur réseau :", err.message);
@@ -83,25 +141,83 @@ async function proxyToAlbert(endpoint, queryString, res) {
     });
   }
 
+  const upstreamType = upstream.headers.get("content-type") || "";
   const text = await upstream.text();
-  let body;
+
+  // Corps transmis tel quel : vide (204…), texte brut (Prometheus) ou JSON.
+  if (!text) return res.status(upstream.status).end();
+  if (!upstreamType.includes("json")) {
+    return res
+      .status(upstream.status)
+      .type(upstreamType || "text/plain")
+      .send(text);
+  }
   try {
-    body = text ? JSON.parse(text) : {};
+    return res.status(upstream.status).send(JSON.parse(text));
   } catch {
-    body = {
+    return res.status(upstream.status).send({
       error: `Réponse non-JSON reçue de l'API Albert (HTTP ${upstream.status}).`,
       raw: text.slice(0, 500),
-    };
+    });
   }
-
-  // Statut et corps transmis tels quels (401, 403, 422, 429…)
-  return res.status(upstream.status).send(body);
 }
 
-/* --- Routage : uniquement les endpoints de la liste blanche --- */
+/* --- Routage GET : endpoints /v1 de la liste blanche --- */
 for (const endpoint of ENDPOINTS) {
   app.get(`/api/${endpoint}`, (req, res) => {
-    proxyToAlbert(endpoint, rawQuery(req), res);
+    proxyToAlbert({ endpoint, queryString: rawQuery(req), res });
+  });
+}
+
+/* --- Routage GET : sous-ressources à paramètre de chemin (lecture seule) --- */
+app.get("/api/collections/:collection_id", (req, res) =>
+  proxyToAlbert({
+    endpoint: `collections/${req.params.collection_id}`,
+    queryString: rawQuery(req),
+    res,
+  })
+);
+app.get("/api/documents/:document_id", (req, res) =>
+  proxyToAlbert({
+    endpoint: `documents/${req.params.document_id}`,
+    queryString: rawQuery(req),
+    res,
+  })
+);
+app.get("/api/documents/:document_id/chunks", (req, res) =>
+  proxyToAlbert({
+    endpoint: `documents/${req.params.document_id}/chunks`,
+    queryString: rawQuery(req),
+    res,
+  })
+);
+
+/* --- Routage GET : endpoints « plateforme » à la RACINE (hors /v1) --- */
+for (const endpoint of PLATFORM_ENDPOINTS) {
+  app.get(`/api/${endpoint}`, (req, res) => {
+    proxyToAlbert({ endpoint, queryString: rawQuery(req), base: PLATFORM_BASE_URL, res });
+  });
+}
+// /metrics est du texte brut (Prometheus) : jamais encodé en JSON.
+app.get("/api/metrics", (req, res) => {
+  proxyToAlbert({ endpoint: "metrics", queryString: rawQuery(req), base: PLATFORM_BASE_URL, res });
+});
+
+/* --- Écriture sur les clefs — OPT-IN via ALBERT_ALLOW_WRITE --- */
+if (ALLOW_WRITE) {
+  app.post("/api/keys", (req, res) => {
+    proxyToAlbert({ endpoint: "keys", method: "POST", body: req.body ?? {}, res });
+  });
+  app.patch("/api/keys/:key_id", (req, res) => {
+    proxyToAlbert({
+      endpoint: `keys/${req.params.key_id}`,
+      method: "PATCH",
+      body: req.body ?? {},
+      res,
+    });
+  });
+  app.delete("/api/keys/:key_id", (req, res) => {
+    proxyToAlbert({ endpoint: `keys/${req.params.key_id}`, method: "DELETE", res });
   });
 }
 
@@ -109,7 +225,7 @@ for (const endpoint of ENDPOINTS) {
 app.use("/api", (req, res) => {
   res.status(404).json({
     error:
-      "Route inconnue. Le serveur n'accepte que GET /api/usage, /api/me, /api/keys, /api/models et /api/limits.",
+      "Route inconnue ou non autorisée. Endpoints GET : /api/usage, /api/me, /api/keys, /api/models, /api/limits, /api/organizations/me, /api/collections, /api/documents, /api/collections/:id, /api/documents/:id, /api/documents/:id/chunks, /api/health, /api/health/models, /api/metrics, /api/config. Écriture (si ALBERT_ALLOW_WRITE=1) : /api/keys (POST) et /api/keys/:id (PATCH/DELETE).",
   });
 });
 
@@ -117,7 +233,7 @@ app.use("/api", (req, res) => {
 app.use((req, res) => {
   if (req.method !== "GET") {
     return res.status(405).json({
-      error: "Méthode non autorisée : le serveur est en lecture seule (GET uniquement).",
+      error: "Méthode non autorisée (GET uniquement dans ce serveur Express).",
     });
   }
   const indexFile = path.join(STATIC_DIR, "index.html");

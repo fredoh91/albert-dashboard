@@ -4,8 +4,10 @@ Tableau de bord local de la consommation de tokens de l'API **Albert** (DINUM, `
 
 Monorepo 100 % JavaScript composé de deux workspaces npm :
 
-- `server/` — proxy **Express** (lecture seule) qui porte la clé API et relaie
-  les requêtes vers l'API Albert (règle le blocage CORS).
+- `server/` — proxy **Express** (lecture seule par défaut) qui porte la clé API
+  et relaie les requêtes vers l'API Albert (règle le blocage CORS). L'écriture
+  des clefs API (création / renommage / révocation) est un **opt-in** :
+  `ALBERT_ALLOW_WRITE=1` dans `server/.env`, sinon le proxy répond 405.
 - `client/` — application **Vite + React + Recharts** qui interroge le proxy.
 
 ```
@@ -25,7 +27,7 @@ albert-dashboard/
         ├── App.jsx
         ├── api.js        # fetchers vers /api/* (aucune clé ici)
         ├── format.js     # formatage fr-FR
-        └── components/   # Header, Tabs, KpiCards, KeysTable, LimitsTable, Filters, UsageChart, UsageTable
+        └── components/   # Header, Tabs, Filters, KpiCards, KeysTable, LimitsTable, ModelsTable, UsageChart, UsageTable, EndpointChart, LibraryPanel, StatusPanel
 ```
 
 ## Prérequis
@@ -42,6 +44,10 @@ npm install
 
 1. Copier `server/.env.example` vers `server/.env`.
 2. Coller votre clé dans `server/.env` : `ALBERT_API_KEY=sk-...`
+3. (Optionnel) autoriser la gestion des clefs API (création / renommage /
+   révocation) : ajouter `ALBERT_ALLOW_WRITE=1` dans `server/.env`. Sans cette
+   variable, le proxy reste en **lecture seule** (405) et l'UI masque les
+   contrôles d'écriture (bouton « ＋ Nouvelle clef », renommage, révocation).
 
 La clé ne doit **jamais** être commitée (exclue par le `.gitignore`) ni
 apparaître dans le bundle React : elle ne circule qu'entre le proxy et l'API.
@@ -57,25 +63,37 @@ apparaître dans le bundle React : elle ne circule qu'entre le proxy et l'API.
 ## Fonctionnalités
 
 - Identité du compte (`/v1/me`) : nom, courriel, organisation, expiration.
-- Proxy (liste blanche) : `usage`, `me`, `keys`, `models`, **`limits`** —
-  l'endpoint `/v1/limits` expose la correspondance officielle
+- Proxy (liste blanche) : `usage`, `me`, `keys`, `models`, **`limits`**,
+  `organizations/me`, `collections`, `documents`, `health`, `health/models`,
+  `metrics` — `/v1/limits` expose la correspondance officielle
   `router_id` (numérique) → modèle et les quotas par routeur.
-- Navigation par **onglets** : « Tokens », « Clefs API », « Limites du compte »
-  (avec compteur sur chaque onglet).
+- Navigation par **onglets** : « Tokens », « Clefs API », « Limites du compte »,
+  « Modèles », « Bibliothèque », « Statut » (avec compteur sur chaque onglet).
   - Onglet **Tokens** — barre de filtres intégrée (période 7 / 30 / 90 / 365 jours,
     clé `/v1/keys` paginé, modèle `/v1/models`, endpoint en bonus), puis KPIs
     (tokens consommés, requêtes, jours avec activité, coût estimé), graphique
     « tokens par jour » (barres empilées prompt + complétion, Recharts) et
     tableau détaillé par jour (tri décroissant, ligne de totaux, formatage fr-FR).
-  - Onglet **Clefs API** — liste complète (pagination), id, nom, dates de création
-    et d'expiration, statut active/expirée/révoquée, sélection d'une clef par
-    clic de ligne (jamais la valeur de la clef).
+  - Onglet **Clefs API** — liste complète (pagination), id, nom, dates de
+    création et d'expiration, statut active/expirée/révoquée, sélection d'une
+    clef par clic de ligne (jamais la valeur de la clef). Si `ALBERT_ALLOW_WRITE=1`
+    est posé côté serveur (opt-in) : création (« ＋ Nouvelle clef », avec ou sans
+    date d'expiration, la valeur n'est affichée **qu'une seule fois**, juste
+    après la création), renommage inline et révocation avec confirmation.
   - Onglet **Limites du compte** — une ligne par routeur (source `/v1/limits`) :
     colonnes **Modèle**, **Router_id** (id numérique, maîtrisé en vis-à-vis),
     et plafonds **rpm / rpd / tpm / tpd** avec le quota restant (« reste … »
     affiché dès qu'une partie a été consommée). L'endpoint `/v1/limits` fournit
     officiellement la correspondance `router_id` (numérique) → nom du modèle
     (ex. `#342 → bge-m3`).
+  - Onglet **Modèles** — catalogue `/v1/models` : id, type, alias, contexte
+    maximal, coûts prompt / complétion, fournisseur.
+  - Onglet **Bibliothèque** — collections RAG (lecture seule, `/v1/collections`),
+    documents (`/v1/documents`, pages de 100) et chunks (aperçu du contenu +
+    métadonnées).
+  - Onglet **Statut** — `/health` et `/health/models` (badges vert/ambre/rouge) et
+    `/metrics` (texte Prometheus, réservé aux comptes administrateur ; 401/403
+    tolérés et expliqués).
 - Filtres : période (7 / 30 / 90 / 365 jours), clé (`/v1/keys`, paginé),
   modèle (`/v1/models`), endpoint (bonus) — intégrés à l'onglet « Tokens ».
 - Bandeaux d'erreur clairs (401 / 403 / 422 / 429…) et états de chargement.
